@@ -2346,6 +2346,165 @@
     return matchedElements;
   }
 
+
+  /*
+   * V2.3.2-S1 - EXTERNAL SIBLING TARGET DISCOVERY
+   *
+   * Find elements targeted by a top-level adjacent (+) or
+   * general (~) sibling combinator whose left-hand selector
+   * matches an element inside the selected component.
+   *
+   * Sibling targets are returned as CSS dependency targets;
+   * they are NOT added to the component's DOM element list.
+   */
+  function splitTopLevelSiblingSelector(selector) {
+    if (!selector) {
+      return null;
+    }
+
+    let bracketDepth = 0;
+    let parenDepth = 0;
+    let quote = null;
+    let escaped = false;
+
+    for (let index = 0; index < selector.length; index++) {
+      const character = selector[index];
+
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+
+      if (character === "\\") {
+        escaped = true;
+        continue;
+      }
+
+      if (quote) {
+        if (character === quote) {
+          quote = null;
+        }
+        continue;
+      }
+
+      if (character === '"' || character === "'") {
+        quote = character;
+        continue;
+      }
+
+      if (character === "[") {
+        bracketDepth++;
+        continue;
+      }
+
+      if (character === "]") {
+        bracketDepth = Math.max(0, bracketDepth - 1);
+        continue;
+      }
+
+      if (character === "(") {
+        parenDepth++;
+        continue;
+      }
+
+      if (character === ")") {
+        parenDepth = Math.max(0, parenDepth - 1);
+        continue;
+      }
+
+      if (
+        (character === "+" || character === "~") &&
+        bracketDepth === 0 &&
+        parenDepth === 0
+      ) {
+        const left = selector.slice(0, index).trim();
+        const right = selector.slice(index + 1).trim();
+
+        if (left && right) {
+          return {
+            combinator: character,
+            left,
+            right,
+          };
+        }
+      }
+    }
+
+    return null;
+  }
+
+  function getSiblingTargetsForComponent(selector, elements) {
+    if (!selector || !Array.isArray(elements) || !elements.length) {
+      return [];
+    }
+
+    let structuralSelector = selector;
+    const stateDependencies = extractStatePseudoSelectors(selector);
+
+    for (const pseudo of stateDependencies) {
+      structuralSelector = structuralSelector.replace(pseudo, "");
+    }
+
+    structuralSelector = structuralSelector
+      .replace(
+        /::(before|after|first-letter|first-line|marker|placeholder|selection)\b/gi,
+        "",
+      )
+      .trim();
+
+    const siblingParts = splitTopLevelSiblingSelector(structuralSelector);
+
+    if (!siblingParts) {
+      return [];
+    }
+
+    let sourceElements = [];
+
+    for (const element of elements) {
+      try {
+        if (element.matches(siblingParts.left)) {
+          sourceElements.push(element);
+        }
+      } catch (error) {
+        // Unsupported or invalid left-hand selector.
+      }
+    }
+
+    if (!sourceElements.length) {
+      return [];
+    }
+
+    let targetElements = [];
+
+    try {
+      targetElements = Array.from(
+        document.querySelectorAll(structuralSelector),
+      );
+    } catch (error) {
+      return [];
+    }
+
+    const sourceSet = new Set(sourceElements);
+
+    return targetElements.filter((target) => {
+      if (siblingParts.combinator === "+") {
+        return sourceSet.has(target.previousElementSibling);
+      }
+
+      let previous = target.previousElementSibling;
+
+      while (previous) {
+        if (sourceSet.has(previous)) {
+          return true;
+        }
+
+        previous = previous.previousElementSibling;
+      }
+
+      return false;
+    });
+  }
+
   /* =========================================================
      CSS RULE WALKER
   ========================================================= */
@@ -2445,6 +2604,16 @@
           );
 
           let effectiveMatchedElements = matchedElements;
+
+          /*
+           * Sibling combinators may target an element immediately
+           * outside the selected component. Track those targets as
+           * CSS dependencies without expanding the component DOM.
+           */
+          const siblingMatchedElements = getSiblingTargetsForComponent(
+            selector,
+            context.elements,
+          );
 
           const pseudoElementMatch = selector.match(
             /:{1,2}(before|after|first-letter|first-line|marker|placeholder|selection)\b/i,
@@ -2552,10 +2721,22 @@
             });
           }
 
+          if (siblingMatchedElements.length) {
+            const matchedSet = new Set(effectiveMatchedElements);
+
+            for (const siblingElement of siblingMatchedElements) {
+              if (!matchedSet.has(siblingElement)) {
+                effectiveMatchedElements.push(siblingElement);
+                matchedSet.add(siblingElement);
+              }
+            }
+          }
+
           if (
             !matchedElements.length &&
             !stateSelectorRelevant &&
-            !pseudoElementRelevant
+            !pseudoElementRelevant &&
+            !siblingMatchedElements.length
           ) {
             continue;
           }
@@ -2724,6 +2905,8 @@
             declarations,
 
             matchedElements: effectiveMatchedElements,
+
+            siblingMatchedElements,
 
             matchedElementLabels: effectiveMatchedElements.map(getNodeLabel),
 
