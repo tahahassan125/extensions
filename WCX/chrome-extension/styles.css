@@ -1,7 +1,6 @@
 .wcx-hover {
     outline: 3px solid #ff4d00 !important;
     outline-offset: 2px !important;
-    cursor: crosshair !important;
 }
 
 
@@ -224,32 +223,9 @@
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 .wcx-component-hover {
-
     outline: 3px solid #ff4d00 !important;
-
     outline-offset: 2px !important;
-
-    cursor: crosshair !important;
 }
 
 
